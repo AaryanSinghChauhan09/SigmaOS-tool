@@ -8,3 +8,7 @@ description = "SigmaOS tool component"
 [lib]
 name = "tool"
 path = "src/lib.rs"
+
+[[bin]]
+name = "SigmaOS-tool"
+path = "src/main.rs"

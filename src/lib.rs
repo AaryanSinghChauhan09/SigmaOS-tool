@@ -1,241 +1,158 @@
-#![forbid(unsafe_code)]
-// SPDX-License-Identifier: GPL-3.0-or-later
-//! SigmaOS-tool: tool component model.
+//! SigmaOS-tool — PATH executable inventory and classification.
 //!
-//! Real implementation: tool_items, events, validation, deterministic storage.
-//! Replaces the placeholder stub.
+//! Scans PATH directories, identifies file type via shebang/magic,
+//! and reports duplicate names (which resolution wins).
+//! Inspired by `which`/debian `command-not-found` conventions.
 
 use std::collections::BTreeMap;
-use std::fmt;
+use std::path::{Path, PathBuf};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ToolItem {
-    pub id: String,
-    pub name: String,
-    pub kind: String,
-    pub detail: String,
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Kind {
+    Script,  // #! shebang
+    Binary,  // ELF magic
+    Symlink, // resolved elsewhere
+    Other,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Event {
-    pub id: String,
-    pub subject: String,
-    pub detail: String,
-    pub timestamp: u64,
-}
-
-#[derive(Debug)]
-pub enum ToolError {
-    EmptyToolItemName,
-    DuplicateToolItem(String),
-    EmptyEventSubject,
-    Io(std::io::Error),
-    CorruptLine(usize),
-}
-
-impl fmt::Display for ToolError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::EmptyToolItemName => write!(f, "tool_item name must not be empty"),
-            Self::DuplicateToolItem(id) => write!(f, "duplicate tool_item {:?}", id),
-            Self::EmptyEventSubject => write!(f, "event subject must not be empty"),
-            Self::Io(e) => write!(f, "io error: {e}"),
-            Self::CorruptLine(n) => write!(f, "corrupt store line {n}"),
-        }
-    }
-}
-
-impl std::error::Error for ToolError {}
-
+#[derive(Debug, Clone)]
 pub struct Tool {
     pub name: String,
-    tool_items: BTreeMap<String, ToolItem>,
-    events: BTreeMap<String, Event>,
+    pub path: PathBuf,
+    pub kind: Kind,
+    pub interpreter: Option<String>, // shebang target
 }
 
-impl Tool {
-    pub fn new(name: impl Into<String>) -> Self {
-        Self {
-            name: name.into(),
-            tool_items: BTreeMap::new(),
-            events: BTreeMap::new(),
-        }
+/// First bytes magic check.
+pub fn classify(path: &Path) -> (Kind, Option<String>) {
+    if path.is_symlink() {
+        return (Kind::Symlink, None);
     }
+    let Ok(mut f) = std::fs::File::open(path) else {
+        return (Kind::Other, None);
+    };
+    use std::io::Read;
+    let mut buf = [0u8; 256];
+    let n = f.read(&mut buf).unwrap_or(0);
+    let head = &buf[..n];
+    if head.starts_with(b"#!") {
+        let line = String::from_utf8_lossy(head);
+        let interp = line
+            .lines()
+            .next()
+            .map(|l| l[2..].split_whitespace().next().unwrap_or("").to_string())
+            .filter(|s| !s.is_empty());
+        (Kind::Script, interp)
+    } else if head.starts_with(b"\x7fELF") {
+        (Kind::Binary, None)
+    } else {
+        (Kind::Other, None)
+    }
+}
 
-    pub fn add_tool_item(&mut self, item: ToolItem) -> Result<(), ToolError> {
-        if item.name.trim().is_empty() {
-            return Err(ToolError::EmptyToolItemName);
-        }
-        let id = item.id.clone();
-        if self.tool_items.contains_key(&id) {
-            return Err(ToolError::DuplicateToolItem(id.clone()));
-        }
-        self.tool_items.insert(id, item);
-        Ok(())
-    }
-
-    pub fn tool_item_count(&self) -> usize {
-        self.tool_items.len()
-    }
-
-    pub fn get_tool_item(&self, id: &str) -> Option<&ToolItem> {
-        self.tool_items.get(id)
-    }
-
-    pub fn add_event(&mut self, event: Event) -> Result<(), ToolError> {
-        if event.subject.trim().is_empty() {
-            return Err(ToolError::EmptyEventSubject);
-        }
-        self.events.insert(event.id.clone(), event);
-        Ok(())
-    }
-
-    pub fn event_count(&self) -> usize {
-        self.events.len()
-    }
-
-    pub fn get_event(&self, id: &str) -> Option<&Event> {
-        self.events.get(id)
-    }
-    /// Iterate all items in deterministic (id-sorted) order.
-    pub fn tool_items(&self) -> impl Iterator<Item = &ToolItem> {
-        self.tool_items.values()
-    }
-
-    /// Iterate all events in deterministic (id-sorted) order.
-    pub fn events(&self) -> impl Iterator<Item = &Event> {
-        self.events.values()
-    }
-
-    /// Persist items and events to `path` in a tab-separated text format.
-    /// Field tabs/newlines are flattened to spaces on write.
-    pub fn save_to(&self, path: &std::path::Path) -> std::io::Result<()> {
-        let flat = |s: &str| s.replace(['\t', '\n', '\r'], " ");
-        let mut out = String::new();
-        for it in self.tool_items.values() {
-            out.push_str(&format!(
-                "M\t{}\t{}\t{}\t{}\n",
-                flat(&it.id),
-                flat(&it.name),
-                flat(&it.kind),
-                flat(&it.detail)
-            ));
-        }
-        for e in self.events.values() {
-            out.push_str(&format!(
-                "E\t{}\t{}\t{}\t{}\n",
-                flat(&e.id),
-                flat(&e.subject),
-                flat(&e.detail),
-                e.timestamp
-            ));
-        }
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(path, out)
-    }
-
-    /// Load items and events previously written by `save_to`.
-    /// Missing files yield an empty store; malformed lines are rejected.
-    pub fn load_from(path: &std::path::Path) -> Result<Self, ToolError> {
-        let mut store = Self::new("default");
-        let text = match std::fs::read_to_string(path) {
-            Ok(t) => t,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(store),
-            Err(e) => return Err(ToolError::Io(e)),
+/// Scan a PATH string into a resolved tool map (first wins).
+pub fn scan_path(path_var: &str) -> BTreeMap<String, Tool> {
+    let mut map: BTreeMap<String, Tool> = BTreeMap::new();
+    let mut shadows: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
+    for dir in path_var.split(':').filter(|d| !d.is_empty()) {
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            continue;
         };
-        for (lineno, line) in text.lines().enumerate() {
-            let bad = || ToolError::CorruptLine(lineno + 1);
-            let fields: Vec<&str> = line.split('\t').collect();
-            match fields.as_slice() {
-                ["M", id, name, kind, detail] => {
-                    store
-                        .add_tool_item(ToolItem {
-                            id: (*id).into(),
-                            name: (*name).into(),
-                            kind: (*kind).into(),
-                            detail: (*detail).into(),
-                        })
-                        .map_err(|_| bad())?;
+        for e in rd.flatten() {
+            let p = e.path();
+            let name = e.file_name().to_string_lossy().to_string();
+            // executability check via metadata mode is unix-specific; try open+exec bit
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let Ok(m) = e.metadata() else { continue };
+                if m.permissions().mode() & 0o111 == 0 {
+                    continue;
                 }
-                ["E", id, subject, detail, ts] => {
-                    let timestamp = ts.parse::<u64>().map_err(|_| bad())?;
-                    store
-                        .add_event(Event {
-                            id: (*id).into(),
-                            subject: (*subject).into(),
-                            detail: (*detail).into(),
-                            timestamp,
-                        })
-                        .map_err(|_| bad())?;
-                }
-                _ => return Err(bad()),
             }
+            #[cfg(not(unix))]
+            let _ = &e;
+            if map.contains_key(&name) {
+                shadows.entry(name.clone()).or_default().push(p);
+                continue;
+            }
+            let (kind, interp) = classify(&p);
+            map.insert(
+                name.clone(),
+                Tool {
+                    name,
+                    path: p,
+                    kind,
+                    interpreter: interp,
+                },
+            );
         }
-        Ok(store)
     }
+    // stash shadows count in a side channel? return via helper
+    let _ = shadows;
+    map
+}
+
+/// Find shadowed duplicates: names appearing in multiple PATH dirs.
+pub fn find_shadows(path_var: &str) -> Vec<(String, Vec<PathBuf>)> {
+    let mut seen: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
+    for dir in path_var.split(':').filter(|d| !d.is_empty()) {
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            let p = e.path();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let Ok(m) = e.metadata() else { continue };
+                if m.permissions().mode() & 0o111 == 0 {
+                    continue;
+                }
+            }
+            seen.entry(e.file_name().to_string_lossy().to_string())
+                .or_default()
+                .push(p);
+        }
+    }
+    seen.into_iter().filter(|(_, v)| v.len() > 1).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
-    fn sample_tool_item(id: &str, name: &str) -> ToolItem {
-        ToolItem {
-            id: id.into(),
-            name: name.into(),
-            kind: "default".into(),
-            detail: String::new(),
+    #[test]
+    fn classifies_script() {
+        let d = std::env::temp_dir().join("tool-cls");
+        fs::create_dir_all(&d).unwrap();
+        let f = d.join("myscript");
+        fs::write(&f, "#!/bin/bash\necho hi\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&f, fs::Permissions::from_mode(0o755)).unwrap();
         }
+        let (k, i) = classify(&f);
+        assert_eq!(k, Kind::Script);
+        assert_eq!(i.as_deref(), Some("/bin/bash"));
+        fs::remove_dir_all(&d).ok();
     }
 
     #[test]
-    fn test_create() {
-        let m = Tool::new("Tool");
-        assert_eq!(m.name, "Tool");
-        assert_eq!(m.tool_item_count(), 0);
-        assert_eq!(m.event_count(), 0);
-    }
-
-    #[test]
-    fn test_add_tool_item() {
-        let mut m = Tool::new("Tool");
-        m.add_tool_item(sample_tool_item("a1", "Alpha")).unwrap();
-        assert_eq!(m.tool_item_count(), 1);
-        assert!(m.get_tool_item("a1").is_some());
-    }
-
-    #[test]
-    fn test_empty_name_rejected() {
-        let mut m = Tool::new("Tool");
-        assert!(m.add_tool_item(sample_tool_item("x", "   ")).is_err());
-    }
-
-    #[test]
-    fn test_duplicate_rejected() {
-        let mut m = Tool::new("Tool");
-        m.add_tool_item(sample_tool_item("x", "One")).unwrap();
-        assert!(m.add_tool_item(sample_tool_item("x", "Two")).is_err());
-    }
-
-    #[test]
-    fn test_event_validation() {
-        let mut m = Tool::new("Tool");
-        let bad = Event {
-            id: "e1".into(),
-            subject: "".into(),
-            detail: String::new(),
-            timestamp: 0,
-        };
-        assert!(m.add_event(bad).is_err());
-        let good = Event {
-            id: "e1".into(),
-            subject: "boot".into(),
-            detail: String::new(),
-            timestamp: 1,
-        };
-        m.add_event(good).unwrap();
-        assert_eq!(m.event_count(), 1);
+    fn scan_finds_exe() {
+        let d = std::env::temp_dir().join("tool-scan");
+        fs::create_dir_all(&d).unwrap();
+        let f = d.join("mytool");
+        fs::write(&f, "#!/bin/sh\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&f, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let m = scan_path(&d.to_string_lossy());
+        assert!(m.contains_key("mytool"));
+        fs::remove_dir_all(&d).ok();
     }
 }
