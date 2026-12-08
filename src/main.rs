@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! SigmaOS-tool — CLI over the persistent tool-item store.
 //!
 //! Commands:
