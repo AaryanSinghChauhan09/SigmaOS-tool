@@ -7,7 +7,7 @@ description = "PATH executable inventory and classification"
 upstream = []
 
 [contract]
-provides = ["component"]
+provides = ["SigmaOS-tool", "sigmaos-tool"]
 depends_on = ["SigmaOS-system"]
 
 [maturity]
