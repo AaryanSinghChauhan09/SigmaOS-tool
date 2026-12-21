@@ -3,7 +3,7 @@ name = "SigmaOS-tool"
 tier = 2
 stability = "beta"
 language = "rust"
-description = "Tool component for SigmaOS"
+description = "PATH executable inventory and classification"
 upstream = []
 
 [contract]
