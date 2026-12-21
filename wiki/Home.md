@@ -4,7 +4,7 @@ Tool component for SigmaOS
 
 ## Overview
 
-`SigmaOS-tool` is a SigmaOS component repository. It follows the fleet-wide
+`SigmaOS-tool` — PATH executable inventory and classification. It follows the fleet-wide
 engineering principles: single responsibility, fail-fast errors, secure
 defaults, AAA-tested code, and SigmaOS identity only.
 
