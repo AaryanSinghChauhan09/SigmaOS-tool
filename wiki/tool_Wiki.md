@@ -1,6 +1,6 @@
 # SigmaOS-tool Component Wiki
 
-Tool component for SigmaOS
+PATH executable inventory and classification
 
 ## Component contract
 
