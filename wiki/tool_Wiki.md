@@ -4,7 +4,7 @@ PATH executable inventory and classification
 
 ## Component contract
 
-- **Provides:** component
+- **Provides:** `SigmaOS-tool`, `sigmaos-tool`
 - **Depends on:** SigmaOS-system
 - **Maturity:** Implemented
 - **Language:** rust
