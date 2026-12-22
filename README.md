@@ -1,6 +1,6 @@
 # SigmaOS-tool
 
-- **Description:** Tool component for SigmaOS
+- **Description:** PATH executable inventory and classification
 - **Language:** rust · **Maturity:** Implemented
 - **Implementation:** Rust crate — 2 source file(s), ~187 non-empty LOC
 - **Tests:** `tests/` present
