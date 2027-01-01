@@ -89,7 +89,7 @@ Section: utils
 Priority: optional
 Depends: libc6
 Description: PATH executable inventory and classification
- PATH executable inventory and classification
+ SigmaOS component: PATH executable inventory and classification
 CTL
 
 PKG_DESC="$(sed -n 's/^Description: //p' "${STAGE}/DEBIAN/control" | head -1)"
