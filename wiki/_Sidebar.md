@@ -1,6 +1,7 @@
 ## SigmaOS-tool
 
 - [Home](Home.md)
+- [Development-Plan](Development-Plan.md) — SigmaOS-tool — Development Plan
 - [tool_Wiki](tool_Wiki.md) — SigmaOS-tool Component Wiki
 
 ## Fleet
