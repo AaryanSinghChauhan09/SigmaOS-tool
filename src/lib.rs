@@ -4,6 +4,7 @@
 //! and reports duplicate names (which resolution wins).
 //! Inspired by `which`/debian `command-not-found` conventions.
 
+#![forbid(unsafe_code)]
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
